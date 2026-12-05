@@ -6,7 +6,7 @@ nltk.download('punkt_tab', quiet=True)
 
 morph = pymorphy3.MorphAnalyzer()
 
-with open('text.txt', 'r') as f:
+with open('text.txt', 'r', encoding='utf-8') as f:
     text = f.read()
 
 sentences = nltk.sent_tokenize(text)
