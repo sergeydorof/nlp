@@ -1,0 +1,81 @@
+# vLLM как OpenAI-совместимый провайдер на localhost:8000
+#
+# CPU:   docker compose --profile cpu up -d
+# CUDA:  docker compose --profile gpu up -d
+#
+# В CPU-режиме модель запускается в INT8 (W8A8, формат compressed-tensors):
+# RedHatAI/Qwen2.5-7B-Instruct-quantized.w8a8 — веса и активации в int8,
+# vLLM на x86 CPU определяет квантование по config.json модели, флаг --quantization не нужен.
+#
+# Модель можно сменить: MODEL=RedHatAI/Qwen2.5-1.5B-quantized.w8a8 docker compose --profile cpu up -d
+# Первый запуск скачивает веса с Hugging Face в ./hf-cache (дальше работает офлайн из кэша).
+# Имя модели в API всегда "qwen" (--served-model-name), клиентам не нужно знать, какая модель внутри.
+
+services:
+  vllm-cpu:
+    profiles: ["cpu"]
+    image: vllm/vllm-openai-cpu:latest
+    container_name: vllm
+    ipc: host
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./hf-cache:/root/.cache/huggingface
+    environment:
+      # ГБ оперативной памяти под KV-кэш (в CPU-режиме вместо gpu-memory-utilization)
+      VLLM_CPU_KVCACHE_SPACE: "4"
+    command:
+      - --model
+      - ${MODEL:-RedHatAI/Qwen2.5-7B-Instruct-quantized.w8a8}
+      - --served-model-name
+      - qwen
+      # рекомендация документации vLLM для CPU: float16 в torch CPU нестабилен
+      - --dtype
+      - bfloat16
+      - --max-model-len
+      - "4096"
+      # без этих двух флагов vLLM не отдаёт tool_calls в OpenAI-формате
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - hermes
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 40
+      start_period: 60s
+
+  vllm-gpu:
+    profiles: ["gpu"]
+    image: vllm/vllm-openai:latest
+    container_name: vllm
+    ipc: host
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./hf-cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    command:
+      - --model
+      - ${MODEL:-Qwen/Qwen2.5-7B-Instruct}
+      - --served-model-name
+      - qwen
+      - --max-model-len
+      - "4096"
+      - --gpu-memory-utilization
+      - "0.50"
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - hermes
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 40
+      start_period: 60s
